@@ -17,6 +17,9 @@ from productdetails_db import (
 )
 from decimal import Decimal
 from datetime import date, datetime
+import traceback
+
+from werkzeug.exceptions import HTTPException
 
 app = Flask(__name__)
 
@@ -41,6 +44,21 @@ def handle_cors_preflight():
     if request.method == 'OPTIONS':
         return '', 204
     return None
+
+
+@app.errorhandler(Exception)
+def handle_unexpected_error(error):
+    """Return JSON (with CORS headers) for unhandled errors.
+
+    Without this, debug mode serves Flask's HTML traceback page, which lacks the
+    CORS headers added in `add_cors_headers`, so the renderer sees a browser
+    CORS failure and only reports the generic "Failed to fetch".
+    """
+    if isinstance(error, HTTPException):
+        return error
+    traceback.print_exc()
+    return jsonify({"error": f"{type(error).__name__}: {error}"}), 500
+
 
 
 def _serialize_row(row_dict):
@@ -230,8 +248,11 @@ def _display_name(name, email, phonenumber):
 
     Accounts registered before the `users.name` column existed have nothing in
     it, so fall back to the part of the email before the @ and then to the
-    phone number.
+    phone number. The legacy `users.name` column is a DATE, so a date value is
+    never a usable display name and is ignored.
     """
+    if isinstance(name, (date, datetime)):
+        name = None
     if name and str(name).strip():
         return str(name).strip()
     if email and '@' in str(email):
@@ -549,6 +570,9 @@ def get_batches():
 DISCOUNT_DIVISOR = 5
 RETAIL_MARGIN_THRESHOLD = 21
 MONEY_TOLERANCE = 0.01
+# MRP-variation audit only: a change smaller than one whole rupee (e.g.
+# 100.00 -> 100.50) is a decimal-only difference and is not reported.
+MRP_DECIMAL_IGNORE_THRESHOLD = 1.0
 
 
 def _to_float(value):
@@ -579,9 +603,17 @@ def _has_expected_discount(batch):
 def _is_old_batch_of(invoice, candidate, new_batch):
     """An earlier purchase of the same product that this invoice superseded.
 
-    `candidate` must belong to another feed number, have been purchased before
-    the invoice batch, and carry a different batch number.
+    `candidate` must be a batch of the same product, belong to another feed
+    number, have been purchased before the invoice batch, and carry a
+    different batch number.
     """
+    # Same-product guard: mirror the reference implementation, which looks up
+    # prior batches per product (Batch.ProdId). Without this the candidate
+    # list, built from every product on the invoice, could pair a product with
+    # another product's older batch.
+    if candidate["ProdId"] != new_batch["ProdId"]:
+        return False
+
     if candidate["RndId"] == new_batch["RndId"]:
         return False
 
@@ -637,7 +669,11 @@ def bill_auditing():
         if not old_batch:
             continue
 
-        if _to_float(old_batch["Mrp"]) == _to_float(new_batch["Mrp"]):
+        # Ignore decimal-only MRP differences; require at least one whole rupee.
+        if (
+            abs(_to_float(old_batch["Mrp"]) - _to_float(new_batch["Mrp"]))
+            < MRP_DECIMAL_IGNORE_THRESHOLD
+        ):
             continue
 
         compared_batches.append(_serialize_row(dict(new_batch)))
@@ -1114,10 +1150,10 @@ def register_user():
 
         cursor.execute(
             """
-            INSERT INTO users (phonenumber, email, password, roleid, name)
-            VALUES (%s, %s, %s, %s, %s)
+            INSERT INTO users (phonenumber, email, password, roleid)
+            VALUES (%s, %s, %s, %s)
             """,
-            (phone_number, email, password, role_id, name or None),
+            (phone_number, email, password, role_id),
         )
         connection.commit()
     except Exception:

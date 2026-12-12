@@ -39,6 +39,35 @@ def connect_to_storage_database():
         print("Error while connecting to storage database:", e)
         return None
 
+# def connect_to_database():
+#     try:
+#         connection = pymssql.connect(
+#             server=os.environ.get("DB_SERVER", "HOME-GAMBO"),
+#             port=int(os.environ.get("DB_PORT", "1433")),
+#             user=os.environ.get("DB_USER", "kishan2"),
+#             password=os.environ.get("DB_PASSWORD", "kishan"),
+#             database=os.environ.get("DB_NAME", "Data2627"),
+#         )
+#         return connection
+#     except Exception as e:
+#         print("Error while connecting to database:", e)
+#         return None
+
+
+# def connect_to_storage_database():
+#     try:
+#         connection = pymssql.connect(
+#            server=os.environ.get("DB_SERVER", "HOME-GAMBO"),
+#             port=int(os.environ.get("DB_PORT", "1433")),
+#             user=os.environ.get("DB_USER", "kishan2"),
+#             password=os.environ.get("DB_PASSWORD", "kishan"),
+#             database=os.environ.get("STORAGE_DB_NAME", "sgpdata"),
+#         )
+#         return connection
+#     except Exception as e:
+#         print("Error while connecting to storage database:", e)
+#         return None
+
 
 def fetch_data(product_name):
     connection = connect_to_database()
